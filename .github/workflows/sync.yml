@@ -1,0 +1,38 @@
+name: Sync
+on:
+  push:
+    branches: [main]
+    paths: [latest.json]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: sync
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      R: repos/${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Put the newest files in both releases
+        run: |
+          set -euo pipefail
+          file=$(python3 -c "import json;print(json.load(open('latest.json'))['file'])")
+          want="sha256:$(sha256sum latest.json | cut -d' ' -f1)"
+          cp latest.json next.json
+          for tag in _1 _2; do
+            assets=$(gh api "$R/releases/tags/$tag" --jq '.assets')
+            id=$(jq -r '.[] | select(.name=="latest.json") | .id' <<<"$assets")
+            have=$(jq -r '.[] | select(.name=="latest.json") | .digest' <<<"$assets")
+            [ "$want" = "$have" ] && continue
+            old=$(jq -r --arg f "$file" '.[] | select(.name|endswith(".pkg")) | select(.name!=$f) | .name' <<<"$assets")
+            gh release upload "$tag" "$file" next.json --clobber
+            new=$(gh api "$R/releases/tags/$tag" --jq '.assets[] | select(.name=="next.json") | .id')
+            if [ -n "$id" ]; then
+              v=$(head -1 <<<"$old" | tr -dc 0-9)
+              gh api -X PATCH "$R/releases/assets/$id" -f name="latest-${v:-$id}.json" >/dev/null
+            fi
+            gh api -X PATCH "$R/releases/assets/$new" -f name=latest.json >/dev/null
+            for f in $old; do gh release delete-asset "$tag" "$f" --yes; done
+          done
