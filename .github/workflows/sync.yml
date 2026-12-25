@@ -22,6 +22,10 @@ jobs:
           want="sha256:$(sha256sum latest.json | cut -d' ' -f1)"
           cp latest.json next.json
           for tag in _1 _2; do
+            if ! gh release view "$tag" >/dev/null 2>&1; then
+              gh release create "$tag" "$file" latest.json --target main --title "$tag" --notes ''
+              continue
+            fi
             assets=$(gh api "$R/releases/tags/$tag" --jq '.assets')
             id=$(jq -r '.[] | select(.name=="latest.json") | .id' <<<"$assets")
             have=$(jq -r '.[] | select(.name=="latest.json") | .digest' <<<"$assets")
